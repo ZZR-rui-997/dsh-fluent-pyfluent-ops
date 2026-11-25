@@ -1,0 +1,60 @@
+{
+  "name": "dsh-fluent-pyfluent-ops",
+  "version": "1.0.0",
+  "description": "PyFluent / ANSYS Fluent operations runbook for DeepSeek Harness: startup handshake, setup order, state-machine traps, Courant and dt judgement, long runs and resume, VOF and non-Newtonian cases, UDS/UDF compilation, result reading, and twelve Windows environment traps.",
+  "type": "module",
+  "license": "MIT",
+  "author": "ZZR-rui-997",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZZR-rui-997/dsh-fluent-pyfluent-ops.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ZZR-rui-997/dsh-fluent-pyfluent-ops/issues"
+  },
+  "homepage": "https://github.com/ZZR-rui-997/dsh-fluent-pyfluent-ops#readme",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "deepseek-harness",
+    "cordis",
+    "skill",
+    "fluent",
+    "pyfluent",
+    "cfd",
+    "ansys",
+    "udf",
+    "windows"
+  ],
+  "main": "./index.js",
+  "icon": "./icon.png",
+  "exports": {
+    ".": "./index.js",
+    "./skills/*": "./skills/*",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.png"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "skills",
+    "locale/*.json",
+    "icon.png",
+    "README.md",
+    "README.zh.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.1 <0.3.0",
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "check": "node --check index.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

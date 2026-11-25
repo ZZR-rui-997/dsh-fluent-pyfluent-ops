@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "PyFluent 实操规程",
+    "description": "在 Windows 上用 PyFluent 驱动 ANSYS Fluent 的现场笔记：真正能用的启动握手、让状态机不报 inactive 的设置顺序、Courant 与 dt 的判法、长跑与断点续算、VOF / 非牛顿 / UDS+UDF 的具体做法、.cas.h5 与 .dat.h5 的读法，以及十二条环境坑与修法。文中的秒/步、速度、压力等数字来自一次真实的 Fluent v251 算例，只用来说明量级。"
+  }
+}

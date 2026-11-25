@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "PyFluent operations runbook",
+    "description": "A field notebook for driving ANSYS Fluent from PyFluent on Windows: the startup handshake that actually works, the order that keeps the state machine happy, how to judge Courant and dt, how to run long cases and resume them, VOF / non-Newtonian / UDS+UDF specifics, how to read .cas.h5 and .dat.h5, and twelve environment traps with their fixes. Numbers in the notebooks come from one real case on Fluent v251 and are only order-of-magnitude hints."
+  }
+}

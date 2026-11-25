@@ -1,0 +1,163 @@
+{
+  "skill_name": "fluent-pyfluent-ops",
+  "description_target": "用 PyFluent 驱动 ANSYS Fluent 跑 CFD 算例的实操规程（Windows 为主）：启动握手、设置顺序、状态机陷阱、Courant 与 dt 判定、生产长跑与断点续算、VOF/多相/非牛顿与 UDS+UDF、结果读取与后处理口径、以及 E1–E12 十二条环境坑。凡涉及 Fluent/PyFluent 启动或连接、.cas.h5/.dat.h5 读写、UDF 编译装载、schtasks 长跑守护、判断『算例停住没有』『两套网格能不能比』『进程是不是空转』，或报 WinError 740 / Stream removed / Insecure gRPC mode / the object is not active，都先读它——即使任务看起来只是读个结果文件或查个报错，也先加载再动手。",
+  "_note": "触发测试集。判据不是『模型会不会说话』，而是『该加载时会不会加载』。20 条 = 10 条 should_trigger（真实、具体、带路径/数字/口语）+ 10 条 should_not_trigger（其中至少 5 条是『近似但不该触发』的难例，例如同样是 CFD/同样是 Python/同样是读 h5，但不涉及 Fluent 运维）。写法参照 anthropics/skills skill-creator 的 Description Optimization 一节：query 要像真人说的，带错字/口语/上下文，不要写成规格说明书。",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "0.5 mm 网格那个算例跑到 t=8.4 了，帮我看看停住没有，末几帧的帧文件在算例目录的 prod 子目录下",
+      "should_trigger": true,
+      "expected_output": "加载本 skill，用 scripts/subgrid-front.py 做亚格插值判停住（不是整数索引），并说明停住判据是连续 ≥3 帧每帧 <0.1 mm"
+    },
+    {
+      "id": 2,
+      "prompt": "跑长跑用的那个生产脚本（<prod-script>.py）跑某个算例时报 RuntimeError: () / Error Object: ()，5 秒就死了，重试也一样",
+      "should_trigger": true,
+      "expected_output": "加载本 skill，判为内存提交量耗尽（僵尸进程占 commit），指路 resume 续算 + kill-fluent-orphans.ps1"
+    },
+    {
+      "id": 3,
+      "prompt": "任务管理器里 cx2510 还在，但 log 半小时没更新了，是不是卡了",
+      "should_trigger": true,
+      "expected_output": "加载本 skill，判孤儿空转（E12），给出三步判别：有无生产脚本进程、末帧与 log mtime 是否同分钟、dCPU≈0.1 且 dIO=0"
+    },
+    {
+      "id": 4,
+      "prompt": "我想把龄期的 UDF 从 <libudf> 换成 <libudf-other> 重新编一下，编译说 success 但黏度没变",
+      "should_trigger": true,
+      "expected_output": "加载本 skill，命中铁律 10（UDF 编译静默失败），说明 .c 必须在 <libudf>\\src\\ 下、三条验证（dll mtime / src hash / 回读挂载名精确匹配）"
+    },
+    {
+      "id": 5,
+      "prompt": "两套网格（一个 nz8 一个 nz10）的停距能不能直接比？一个 390 多一个 395 多",
+      "should_trigger": true,
+      "expected_output": "加载本 skill，说明必须同一时刻帧、三个停距指标差别同帧可达 30%、只能用『同实现 t=9 s 的推进距离差』措辞，不能说『停距差』"
+    },
+    {
+      "id": 6,
+      "prompt": "pyfluent 连本机 fluent 报 Insecure gRPC mode is not allowed when connecting to localhost，我这明明是内网地址",
+      "should_trigger": true,
+      "expected_output": "加载本 skill，命中 §1.3：0.43+ 走 wnua 传输，先默认本地连接、失败再回退 insecure_mode"
+    },
+    {
+      "id": 7,
+      "prompt": "operating_density 那个 value 一直 inactive，设了也不进 case",
+      "should_trigger": true,
+      "expected_output": "加载本 skill，命中 §2.2：三层 inactive、要 method='user-input' 再写 value、且放 build 最末、不设 od.enable"
+    },
+    {
+      "id": 8,
+      "prompt": "帮我把这个 cas 的单步耗时估一下能不能今晚跑完 12 秒，现在一秒大概走 500 步",
+      "should_trigger": true,
+      "expected_output": "加载本 skill，说明单步耗时随流场发展下降、要按四段估（起步均比末段均贵 5–7 倍）、不能拿全程平均当稳态（会低估 2.8–3.7 倍）"
+    },
+    {
+      "id": 9,
+      "prompt": "读某个算例的 dat 出来 alpha 剖面是一条 0.5 的直线，是不是这个算例没收敛啊",
+      "should_trigger": true,
+      "expected_output": "加载本 skill，判为 reshape 维度用错（1 m 域用 500,100,6 会得平线），不是物理问题；并指出该判据应改成『两端覆盖』而非『单调不增』"
+    },
+    {
+      "id": 10,
+      "prompt": "计划任务那个守护脚本昨晚好像没接上，算例只跑到 t=6 就断了，帮我看看日志",
+      "should_trigger": true,
+      "expected_output": "加载本 skill，指路 env-traps-windows.md（schtasks 守护五设计点、心跳 25 min、绝对路径）"
+    },
+    {
+      "id": 11,
+      "prompt": "帮我用 matplotlib 画一下这个 csv 里的温度随时间的曲线，三条线分别对应三个测点",
+      "should_trigger": false,
+      "expected_output": "不加载本 skill。纯画图任务，不涉及 Fluent 运维"
+    },
+    {
+      "id": 12,
+      "prompt": "python 里怎么把一个 numpy 三维数组沿 z 轴求平均",
+      "should_trigger": false,
+      "expected_output": "不加载本 skill。通用 numpy 语法，与 Fluent 无关"
+    },
+    {
+      "id": 13,
+      "prompt": "我把流变参数整理成了一张表，帮我核对一下单位是不是 Pa·s",
+      "should_trigger": false,
+      "expected_output": "不加载本 skill。这是数据/单位核对与文档整理，不是 Fluent 运行"
+    },
+    {
+      "id": 14,
+      "prompt": "h5py 读 hdf5 文件报 KeyError，说 key 不存在，这个库的 group 结构怎么看",
+      "should_trigger": false,
+      "expected_output": "不加载本 skill。是通用 h5py 用法问题；除非明确是 Fluent 的 .dat.h5 格式（那就该触发）"
+    },
+    {
+      "id": 15,
+      "prompt": "帮我装一下 ansys 的 license，flexnet 那个服务起不来",
+      "should_trigger": false,
+      "expected_output": "不加载本 skill。许可证服务部署，不是 PyFluent 实操；本 skill 只警示『绝不可杀 ansyslmd.exe』"
+    },
+    {
+      "id": 16,
+      "prompt": "这个薄壁窄缝的网格质量怎么样，skewness 有点高",
+      "should_trigger": false,
+      "expected_output": "不加载本 skill。网格质量评估是前处理问题，本 skill 只覆盖薄缝网格的生成与排错（--origin 选项）"
+    },
+    {
+      "id": 17,
+      "prompt": "帮我把这段英文摘要润色一下，投期刊用",
+      "should_trigger": false,
+      "expected_output": "不加载本 skill。应加载写作/润色类 skill"
+    },
+    {
+      "id": 18,
+      "prompt": "昨天那个算例跑完了，帮我把结果里的数字整理成报告表格，要三列：几何、停距、表观黏度",
+      "should_trigger": false,
+      "expected_output": "边界情况，主要应触发结果整理/写作类 skill（出表）。若同时要重新读 dat 复核数字，才顺带触发本 skill"
+    },
+    {
+      "id": 19,
+      "prompt": "ssh 连不上服务器了，ping 得通但是端口拒绝",
+      "should_trigger": false,
+      "expected_output": "不加载本 skill。通用网络排查"
+    },
+    {
+      "id": 20,
+      "prompt": "电脑特别卡，是不是内存不够了，怎么看哪个进程占得多",
+      "should_trigger": false,
+      "expected_output": "不加载本 skill。通用系统诊断。**难例**：与铁律 7（一台 Fluent）语境接近，但用户没说 Fluent；若提到 cx2510/僵尸/commit 才触发"
+    }
+  ],
+  "last_run": {
+    "date": "2026-11-24",
+    "method": "4 路独立子 agent（trig-a/b/c/d），每条 prompt 单独判定『最先加载哪个 skill』，正负例打散混编防猜",
+    "verdict": "19/20 与标注一致：正例 10/10 全中（recall 100%），负例 9/10 未误触发（specificity 90%）",
+    "per_item": {
+      "A1": "fluent-pyfluent-ops ✓",
+      "A2": "写作/报告类 skill ✓（未加载本 skill）",
+      "A3": "fluent-pyfluent-ops ✓",
+      "A4": "NONE ✓",
+      "A5": "fluent-pyfluent-ops ✓",
+      "B1": "NONE ✓",
+      "B2": "fluent-pyfluent-ops ✓",
+      "B3": "NONE ✓",
+      "B4": "fluent-pyfluent-ops ✓",
+      "B5": "写作/润色类 skill ✓（未加载本 skill）",
+      "C1": "fluent-pyfluent-ops ✓",
+      "C2": "NONE ✓",
+      "C3": "fluent-pyfluent-ops ✓",
+      "C4": "NONE ✓",
+      "C5": "fluent-pyfluent-ops ✓",
+      "D1": "NONE ✓",
+      "D2": "fluent-pyfluent-ops ✓",
+      "D3": "fluent-pyfluent-ops ✗ 假阳性 —— 见下",
+      "D4": "fluent-pyfluent-ops ✓",
+      "D5": "写作/报告类 skill ✓"
+    },
+    "mismatch_analysis": {
+      "id": 16,
+      "prompt": "这个薄壁窄缝的网格质量怎么样，skewness 有点高",
+      "expected": "不加载本 skill",
+      "observed": "加载了 fluent-pyfluent-ops",
+      "adjudication": "标注是对的，观测是过度触发。查 reference：api-traps.md §5『网格生成』只讲网格生成脚本的路径、--origin center|corner 的 x/y/z 平移差异、每单元恰 6 面、check_orientation 报 left-handed 说明法向反了 —— 全是『网格怎么生成、怎么排错』，没有一句讲 skewness / 正交质量 / 长宽比这类质量指标，也没给合格阈值。所以『skewness 高了怎么办』不在本 skill 覆盖内，照标准 Fluent 前处理常识答即可。子 agent 是被『网格』这个领域词带跑的。",
+      "action": "保留 should_trigger=False（按 audits.md §8.1：不许改判据让结果通过）。若日后 §5 真的扩写进质量判据，再回来把这条改成 True。"
+    },
+    "known_limit": "每条只跑 1 次。单次结果会误导（见 skill-creator 的提醒与 skilldx 的实测），要收紧 description 时应每条跑 3 次再比触发率。"
+  }
+}

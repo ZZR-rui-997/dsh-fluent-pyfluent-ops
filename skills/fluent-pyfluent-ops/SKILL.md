@@ -28,6 +28,8 @@ metadata:
 | `<viscosity-udf>` / `<age-udf>` | 你自己的 UDF 库名与源文件名 |
 | `<libudf>` | 编译产物目录 |
 | `<ANSYS_HOME>` / `<mcp-dir>` | ANSYS 安装目录 / MCP 服务安装目录 |
+| `<session-probe>.py` / `<mcp-config>.json` | MCP 会话发现脚本 / MCP 客户端配置文件 |
+| `<gui-script>.ps1` / `<transcript>.txt` | 提权注入式 GUI 点击脚本 / Fluent 的 transcript 文件名 |
 
 **2）示例数值**——文中出现的秒/步、m/s、Pa、mm、行数等都是**作者一次具体算例（Fluent v251 / Windows）上的实测**，只用来说明**量级与比值**，不是普适常量。你自己的算例会不同，请按同样的方法自测一次再引用。
 
@@ -93,7 +95,8 @@ CFD 结果**画图**也不在本 skill：本 skill 只管"把算例跑对"。
    同一物理状态在 6/10 层上给出 0.98/1.14，三个 0.5 mm 算例被误杀（1.693/1.913/1.736）；
    改成**逐单元中位数**后两套网格都是 0.83。判据改过就要写清"哪一版、为什么改、
    旧版会错判成什么"。
-   生产入口的守卫链、预检、判据与排产见 [run-sha-production.md](references/run-sha-production.md)。
+   生产入口的守卫链、预检、判据与排产（`--dt-schedule` / `--steps-per-chunk` /
+   `--keep-dats` 怎么填）见 [run-sha-production.md](references/run-sha-production.md)。
 10. **UDF 编译会静默失败**。Fluent 只认 `<libudf>\src\` 下的 `.c`，放错目录时
     它会编一个空的 `udf_names.c` 出来，而 `compiled-functions` 照样"成功"返回。
     验证方式只有三条一起看：dll mtime 比源码新 + src 目录里两份 .c 的 hash 一致 +
@@ -164,27 +167,34 @@ proc = subprocess.Popen(["cmd", "/c", bat], cwd=<work-dir>)
   HDF5 索引与相的对应关系（`phase-1` 是 mixture，与界面编号差一位，最容易搞错）、
   `flow-time` 的存法、场变量路径，以及读数据的判活自检。
 - 报"跑出去多远"：见 [postproc-metrics.md](references/postproc-metrics.md)——
-  停距指标的定义与互换、停住判据、跨网格比较的取材规矩与措辞红线。
+  停距指标的定义与互换、停住判据（连续 ≥3 帧亚格前锋变化 < 0.1 mm/帧，索引基 1 mm
+  量不出来）、跨网格比较的取材规矩与措辞红线。
   **先读它再写数字，别自己发明口径。**
 
 ## 开跑前的守卫链（以带 UDS 龄期场的算例为例）
 
 生产入口应在进入主循环之前，把"设置到底有没有落地"逐条打印成断言（示例里是
-`preflight` 行之前的一批 `case guard:` 行，13–15 行，行数随算例而变）。做法比内容重要：
-**每类设置一条守卫，缺任何一类都不认这一例有效**。
+`preflight` 行之前的一批 `case guard:` 行，**实测 13–15 行，行数随算例而变**——
+老算例 13 行、修复后新跑的算例 15 行，多的是 `case guard: inlet uds value` 与
+`inlet uds VERIFIED` 两行。**别把它归因成"带 `--inlet-age` 时多一行"**：实测
+`--inlet-age 0` 的算例也是 15 行，那两行在 `if not a.no_uds:` 块里，与 `inlet_age`
+取值无关）。做法比内容重要：**每类设置一条守卫，缺任何一类都不认这一例有效**。
 
 1. `case guard: uds-0 diffusivity = {... 0.0 ...}` —— 扩散项已归零
 2. `case guard: ... inlet uds bc = Specified Value` —— 入口龄期 BC 类型对
 3. `case guard: uds-0 discretization = second-order-upwind` —— 一阶迎风会给龄期场灌进
-   大量数值扩散（**可独立复核的对照实验**：示例里同一时窗内一阶拖尾 51 mm、
-   二阶 28 mm，只换格式就 −45%）
+   大量数值扩散（**可独立复核的对照实验**：t=0.1 s 同一时窗内一阶拖尾 51 mm、
+   二阶 28 mm，只换格式就 −45%；按 `D_num ≈ uΔx/2 ≈ 1.5e-4 m²/s` 折算，t=6.2 s
+   的扩散长度约 **43 mm**。这个数曾把 t 当 1 s 算成 17 mm、又两次套错 √ 系数，
+   见 [audits.md](references/audits.md) §7.3 案例 2）
 4. `viscosity: <viscosity-udf>::<lib>` —— 时变黏度真正挂上（**必须精确比，别用子串**：
    `<libudf>6` 里的 `<libudf>` 是公共前缀，子串匹配会把它误过）
 5. `inlet total pressure -> <Δp>` —— 入口压差回读一致（差 >1 Pa 就该中止）
 6. `hook list after: ('<<age-udf>>::<lib>',)` —— 龄期钩子**恰好一条**
    （挂两次会让龄期每步累加两次）
 
-另：`flow-time at start` 必须与预期续算点一致（新算例为 0）——这是唯一能发现"接错帧"的行。
+另：`flow-time at start` 必须与预期续算点一致（新算例为 0）——这是唯一能发现"接错帧"的行；
+`inlet uds before/after/VERIFIED` 是**日志行不是断言**，别把它们当守卫计数。
 
 **没有 UDS/UDF 的算例**：第 1–3、6 类可以没有，但第 4–5 类（物性挂载、入口压差回读）
 仍然必须有——它们防的是"设置看起来设了、其实没生效"这一类最贵的错。
@@ -209,7 +219,7 @@ proc = subprocess.Popen(["cmd", "/c", bat], cwd=<work-dir>)
 | 只读 dat 就跑 → SIGSEGV | 未初始化场 | 先 `read_data` 再跑 |
 | 设的 dt 被改回去 | dat 里的 dt 覆盖了 | `read_data` **之后**再设 dt |
 | Courant 200 步才 0.08 就以为安全 | 启动瞬态未结束 | 跑到 500 步看是否趋稳 |
-| 单步耗时比预估长 50% 以上 | 起步段最贵（示例 0.5 mm 起步 6–9 s/步），随流场趋稳 + dt 放大降到 1–2 s/步；拿全程平均当稳态会低估 3 倍左右 | 按四段估（起步/加速/中段/末段），别只写起步+末段两段——省掉中段照样低估（见 [api-traps.md](references/api-traps.md) §3.4） |
+| 单步耗时比预估长 50% 以上 | 起步段最贵（示例 0.5 mm 起步 5.7–9.2 s/步），随流场趋稳 + dt 放大降到 1.1–1.3 s/步；拿全程平均当稳态会低估 2.8–3.7 倍 | 按四段估（Q1 起步 / Q2 / Q3 / Q4 末段），别只写起步+末段两段——中段 Q2 3.7–6.8、Q3 1.6–2.7 s/步，省掉这两段照样低估（见 [api-traps.md](references/api-traps.md) §3.4） |
 | 跑着跑着 `Stream removed ... 10054` | 内存提交量耗尽（僵尸进程吃 commit） | 清僵尸后用 `--resume` 续，别重启整例 |
 | 第二个 Fluent 起不来 | 启动器写固定路径 bat | 严格串行；诊断脚本也不许并行 |
 | 进程杀不掉（Access denied） | 提权进程，`Stop-Process`/`taskkill` 无效 | 只有 WMI `Invoke-CimMethod ... Terminate` 有效 |
@@ -218,7 +228,8 @@ proc = subprocess.Popen(["cmd", "/c", bat], cwd=<work-dir>)
 | 打开 Fluent 看到的是平面不是薄条 | 默认相机沿 −z 看 | 旋转视图；不是几何错 |
 | 理论估算与实测差几倍 | 假设不成立（流管忽略横向绕流等） | 标"理论下限"，绝对值以实测为准 |
 | 想开自适应时间步，`cfl_based_adaptive_time_stepping` 全 inactive | 多相 VOF 下该开关挂在别处 | `transient_controls.type = "Adaptive"` 后再用；Courant 数读 `mp_specific_time_stepping.global_courant_number`（solver 级，不是 parameters） |
-| 续算传 `<base>.cas.h5` 报 dat 来源不匹配 / 拒读 | dat 与 case 骨架对不上（网格/UDF 挂载变了） | 续算一律用**本算例自己产出的** `.cas.h5 + .dat.h5` 成对帧；外来 dat 需显式放行开关，且先核对网格不变 |
+| 续算传 `<base>.cas.h5` 报 dat 来源不匹配 / 拒读 | dat 与 case 骨架对不上（网格/UDF 挂载变了） | 续算一律用**本算例自己产出的** `.cas.h5 + .dat.h5` 成对帧；外来 dat 需显式放行开关（`--allow-foreign-data`），且先核对网格不变 |
+| PyFluent 连不上、要在 Fluent 界面上确认/演示操作 | Fluent 主进程提权（High integrity）运行，Medium 完整性进程的 UI 注入被 **UIPI 静默丢弃**——不报错、不生效、截图都没变化 | 走 UAC 提权 PowerShell 物理点击 + 截图比对 sha256；只做只读/演示，**不点 Calculate**（[gui-fluent-ops.md](references/gui-fluent-ops.md)） |
 
 上表每条现象的完整证据（现象→根因→正确写法→证据四段），以及本表没列的长尾陷阱见
 [references/api-traps.md](references/api-traps.md)——**它按 §1–§7 分段，只读你卡住的那节**。
@@ -259,7 +270,8 @@ $py = "<py>"
 | [references/vof-setup-checklist.md](references/vof-setup-checklist.md) | VOF 算例设置与自检清单 |
 | [references/result-hdf5.md](references/result-hdf5.md) | 结果文件结构、相索引、常用导出量 |
 | [references/audits.md](references/audits.md) | 能抓错的判据、待建的审计、理论-实测对照原则 |
-| [references/mcp-tools.md](references/mcp-tools.md) | ansys-fluent MCP 的工具分组、只读纪律、实测缺陷 |
+| [references/mcp-tools.md](references/mcp-tools.md) | ansys-fluent MCP 的工具分组、只读纪律、launch 模式与实测缺陷 D1–D10 |
+| [references/gui-fluent-ops.md](references/gui-fluent-ops.md) | **GUI 直接操作 Fluent**：UAC 提权注入链路（UIPI）、DPI 与坐标表、对话框三坑（autocomplete / CFF 强制 `.h5` / TUI console 拒绝注入）、只做演示不点 Calculate |
 
 ## 一句话自检
 
@@ -279,7 +291,9 @@ $py = "<py>"
 1. **谁发现的**：任何人干活时发现说法与实测不符，当场记下（旧说法 / 实测值 / 证据文件:行），
    别在心里"先按错的继续"。
 2. **先核再改**：按 [audits.md](references/audits.md) 的五步闸门自己复算一遍——
-   **别把"审计说"或"我记得"当成证据**。
+   **别把"审计说"或"我记得"当成证据**。示例：同一个 43 mm 的数曾错过三轮
+   （17 mm 把 t 当 1 s → 套错 √ 系数、数值凑出 43 → 最后确认 √(2Dt) 才对），
+   **"数值对上了"不等于"公式对了"**。
 3. **改的时候同步三处**：正文数字、坑速查表、有同样数字的 references（grep 一遍旧值，
    残留 0 才算改完）。
 4. **改完在原位置留痕**：写清"由什么改成什么、为什么"，让后来的人知道这条判据的历史。
@@ -287,7 +301,9 @@ $py = "<py>"
 5. **反向也成立**：如果经验判据被新算例证明太松或太严（误杀好帧 / 放过坏帧），
    先改判据适用说明、写明盲区，再动阈值，且必须在真实数据上试过。
 
-- **触发测试集**在 `evals/evals.json`：改了 description 就重看一遍这些 query 还对不对。
+- **触发测试集**在 `evals/evals.json`：20 条，10 条该触发 + 10 条难负例。
+  改了 description 就重看一遍这些 query 还对不对；尤其别让 description 只剩"是什么"、
+  没有"用户会怎么说"。
 - **往 `scripts/` 加脚本的判据**：同一段代码你写了第二遍。不是"这代码好不好"。
 - 改完任何一处，**别只跑 `git diff`**——按五步闸门当场验一遍，并把结果写进
   `scripts/README.md` 的验证记录表。

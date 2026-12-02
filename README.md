@@ -12,7 +12,7 @@ process after the agent window closes, and twelve Windows-specific traps with th
 
 ```
 skills/fluent-pyfluent-ops/
-├── SKILL.md                       entry point: when to load, ten hard-won rules, standard flow, trap table
+├── SKILL.md                       entry point: when to load, hard-won rules, standard flow, trap table
 ├── references/
 │   ├── api-traps.md               startup handshake, state machine, Courant/dt, coordinates — with evidence
 │   ├── run-sha-production.md      the long-run entry: guards, preflight, judging, resume, frame writing
@@ -22,6 +22,7 @@ skills/fluent-pyfluent-ops/
 │   ├── vof-setup-checklist.md     VOF setup order and self-check list
 │   ├── result-hdf5.md             .dat.h5 structure, phase indexing, common exports
 │   ├── audits.md                  checks that catch errors, theory-vs-measurement discipline
+│   ├── gui-fluent-ops.md         driving the Fluent GUI from an elevated script when PyFluent is unreachable
 │   └── mcp-tools.md               ansys-fluent MCP tool groups, read-only discipline, known defects
 └── scripts/
     ├── summarize-frames.py        per-frame front / lead / L_eq / φ_max / viscosity, auto-detects the mesh

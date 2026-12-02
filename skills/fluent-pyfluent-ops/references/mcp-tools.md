@@ -3,7 +3,8 @@
 > 以下数值来自作者一次具体算例（Fluent v251 / Windows），仅作量级参考，你的算例会不同。
 > 占位符：`<mcp-dir>` 该 MCP 服务的安装目录、`<mcp-config>.json` MCP 客户端配置文件、
 > `<session-probe>.py` 自写的会话发现脚本、`<proto-script>.py` 建 case 的原型脚本、
-> `<prod-script>.py` 生产入口脚本。
+> `<prod-script>.py` 生产入口脚本、`<case-dir>` 算例目录、`<fullflow-script>.py` 自写的
+> MCP 全流程脚本（launch→写盘→复读一条链跑完）。
 
 ## 它是什么
 
@@ -50,6 +51,69 @@ python <session-probe>.py
 `<session-probe>.py` 是自写的会话发现脚本（只用标准库）：不带参列出 sifile 并 TCP 探活，
 `--json` 直接输出可粘的 `connect_kwargs`，`--active` 只输出存活的那个。
 
+### launch 模式（2026-11-30 实测全流程走通）
+
+`connect` 不传 ip/port 时走 **launch 模式**：一条工具直接「起 Fluent + 读 case」。
+connect_kwargs 可带 `product_version="25.1"` / `dimension=3` / `mode="solver"` /
+`precision="double"` / `processor_count=2` / `case_file_name` / `case_data_file_name` /
+`start_timeout`。实测（空窗期、无生产算例）：
+
+```text
+connect → "PyFluent connected (launch)"
+get_state(["setup.general.operating_conditions"]) → 特征值全回
+summarize_setup() → 完整设置摘要（3d, dp, pbns, vof, lam, transient）
+run_code(改 operating_pressure) → get_state 复读确认生效（写路径通）
+mesh_quality() → cell_count 300000, min_orthogonal_quality 0.751, max_aspect_ratio 9.01
+solver_status() → {initialized:false, solver_mode:transient}
+disconnect → ok
+```
+
+两个 launch 坑：
+
+- **`ui_mode` 没有 "headless"**。合法值只有 `no_gui_or_graphics / no_graphics /
+  no_gui / hidden_gui / gui`；传 headless 直接
+  `DisallowedValuesError ... is not a supported value of UIMode`。
+- **stdio 客户端必须透传全量环境**：`StdioServerParameters(command=..., args=..., env={**os.environ})`。
+  mcp 库默认用白名单净化环境（只留 `SYSTEMROOT` 等少数变量），会把 `AWP_ROOT251` /
+  `ANSYSLMD_LICENSE_FILE` 剥掉，launch 时报 `KeyError: 'AWP_ROOT251'`。
+  修法就是 `env={**os.environ}`（脚本见 `<fullflow-script>.py`）。
+
+run_code 里设置对象访问有弃用告警：`'setup' is deprecated. Use 'settings.setup' instead.`——
+新代码一律 `solver.settings....`。launch 模式改参数只在**内存**里生效，不写 case 文件；
+要落盘得显式 `solver.settings.file.write_case(...)`，验证性改动别落盘。
+
+## 完整闭环（2026-11-30 实测：设置 → 写 case → 初始化 → 求解 → 写 dat 全通）
+
+正常流程「软件里设置好 → 存 case → 求解 → 存 data」，MCP 一条工具都不用跳出：
+
+```python
+# run_code 里（solver 已连）：
+s = solver.settings
+s.setup.general.operating_conditions.operating_pressure = 0     # 改参数
+s.file.write_case(file_name="<case-dir>/demo_op0.cas.h5", overwrite=True)   # 存 case
+s.solution.initialization.initialize()          # 初始化（在 solution 下，不在 setup 下！）
+rc = s.solution.run_calculation
+rc.transient_controls.time_step_size = 0.001
+rc.dual_time_iterate(time_step_count=2)         # 瞬态推 2 步
+s.file.write_case_data(file_name="<case-dir>/demo_op0.cd.h5", overwrite=True)  # 存 case+data
+```
+
+坑与要点（全部实测踩过）：
+
+- **初始化在 `solution` 下**：`s.setup.initialization` 报
+  `AttributeError: 'setup' object has no attribute 'initialization'`；正确是
+  `s.solution.initialization.initialize()`（25.1 设置树，见 settings_builtin.pyi）。
+- **没初始化就 `write_data` 报 inactive**：`'<session>.settings.file.write_data' is
+  currently inactive`——初始化/求解之后该 Command 才激活。
+- **`write_case_data` 会再补一层后缀**：传 `demo_op0.cd.h5` 得到的实际产物是
+  `demo_op0.cd.h5.cas.h5` + `demo_op0.cd.h5.dat.h5`（与 GUI 保存行为一致，
+  file_name 别自带 `.cas.h5` 后缀）。
+- **瞬态求解用 `dual_time_iterate(time_step_count=N)`**，稳态用
+  `run_calculation.iterate(iter_count=N)`；`calculate` 不是时间步入口。
+- 产物自验：写盘后 `ls` 核对文件大小（30 万网格 case ≈12.8 MB、2 步 dat ≈0.9 MB），
+  并可**断开后用 connect 重新读回写出的 case**，`get_state` 复读参数确认真的落盘——
+  「print 出来是 0」不等于「文件里是 0」。
+
 ## 纪律：长算例运行期间只读
 
 `run_code` 能改模型。一个正在跑 20 小时的算例，误改设置可能让整轮结果作废。
@@ -71,6 +135,9 @@ python <session-probe>.py
 | D5 | `run_code` 无只读保护 | schema 无 dry-run | 纪律约束（见上） |
 | D6 | `screenshot` 对 `-hidden` 会话不可用 | Fluent 无界面 = 无绘制上下文 | 要图就用脚本读 HDF5 自己画，或另开 GUI 会话 |
 | D7 | 会话进程退出后 sifile 残留，文件存在 ≠ 可连 | 实测残留多个 dead sifile | TCP 探活；`<session-probe>.py` 已处理 |
+| D8 | stdio 客户端默认用白名单 env，launch 时报 `KeyError: 'AWP_ROOT251'` | `AWP_ROOT251` / 许可证变量被 mcp 库剥掉 | `StdioServerParameters(..., env={**os.environ})` |
+| D9 | `ui_mode` 无 "headless" 合法值 | 传 headless 抛 `DisallowedValuesError` | 用 `no_gui_or_graphics`（完全无界面）等 5 个合法值 |
+| D10 | run_code 里 `'setup' is deprecated` | 设置对象路径迁移告警 | 一律走 `solver.settings....` |
 
 ## 为什么保留它而不重写
 
@@ -78,7 +145,7 @@ python <session-probe>.py
 - 实测能 attach 到正在跑的长算例并正确读出嵌套设置
   （`setup.general.operating_conditions` 一次拿到 gravity / operating_pressure /
   operating_density / reference_pressure_location）；
-- 缺的只是"会话发现"，已用一个几十行的 `<session-probe>.py` 补齐；
+- 缺的只是"会话发现"，已用一个百来行的 `<session-probe>.py` 补齐；
 - 重写要自己维护 PyFluent 版本兼容与工具 schema，收益远低于成本。
 
 ## 与 PyFluent 脚本的分工

@@ -21,6 +21,7 @@ skills/fluent-pyfluent-ops/
 │   ├── vof-setup-checklist.md     VOF 设置顺序与自检清单
 │   ├── result-hdf5.md             .dat.h5 结构、相索引、常用导出量
 │   ├── audits.md                  能抓错的判据、理论-实测对照纪律
+│   ├── gui-fluent-ops.md          PyFluent 连不上时用提权脚本点 Fluent 界面：配方与坑
 │   └── mcp-tools.md               ansys-fluent MCP 工具分组、只读纪律、已知缺陷
 └── scripts/
     ├── summarize-frames.py        逐帧 front / lead / L_eq / φ_max / 黏度，自动推网格

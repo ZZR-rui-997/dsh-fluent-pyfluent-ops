@@ -1,6 +1,6 @@
 {
   "name": "dsh-fluent-pyfluent-ops",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "PyFluent / ANSYS Fluent operations runbook for DeepSeek Harness: startup handshake, setup order, state-machine traps, Courant and dt judgement, long runs and resume, VOF and non-Newtonian cases, UDS/UDF compilation, result reading, and twelve Windows environment traps.",
   "type": "module",
   "license": "MIT",

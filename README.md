@@ -71,5 +71,5 @@ disk, **trust the disk** and fix the skill — the "maintaining this skill" sect
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The skill body is Chinese (it was written for Chinese-speaking users);
+MIT. See [LICENSE](LICENSE). Vendored reference material and its license are listed in [THIRD_PARTY.md](THIRD_PARTY.md). The skill body is Chinese (it was written for Chinese-speaking users);
 the scripts and their comments are bilingual.

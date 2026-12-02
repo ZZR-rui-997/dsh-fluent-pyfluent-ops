@@ -1,0 +1,33 @@
+# absorbed-registry.yaml — fluent-pyfluent-ops 能力吸收登记表
+# 规则: 每条吸收 = 来源 + 位置 + 形态；此后每次吸收必须在此追加一行，否则不算完成。
+
+registry:
+  # ---- 2026-12-02 第二阶段：GitHub/官方调研后资产级吸收 ----
+  - source: ansys/pyfluent (GitHub ★552, MIT, 官方唯一权威——第三方高星在此窄领域为零)
+    date: 2026-12-02
+    form: 可执行资产（官方示例 + cheat sheet 源 + field_data 内部实现参照）
+    at: absorbed/pyfluent-official/
+    asset_files:
+      - absorbed/pyfluent-official/LICENSE (MIT, Copyright (c) 2021 - 2026
+        Synopsys, Inc. and ANSYS, Inc. — 见该文件原文)
+      - absorbed/pyfluent-official/doc/source/cheatsheet/cheat_sheet.qmd 7022B
+        （官方速查表源文件：launch/transition/solver/tui 速查口径）
+      - absorbed/pyfluent-official/examples/00-fluent/{mixing_tank_workflow.py 18915B,
+        mixing_elbow_settings_api.py 9543B, mixing_elbow_resilient.py,
+        demo_resilient_mode.py 18142B, modeling_solidification_workflow_resilient.py,
+        parametric_static_mixer_1.py 12769B}
+      - absorbed/pyfluent-official/src/ansys/fluent/core/{_grpc_services/field_data*.py
+        ×3, fields/field_data/__init__.py, _grpc_services/batch_ops_service_v0.py}
+        （field_data 提取的官方实现参照——后处理口径对表用）
+    usage:
+      - resilient 三例（demo_resilient_mode / mixing_elbow_resilient /
+        solidification_resilient）= 官方容错模式（resilient mode）标准用法，
+        与本 skill「状态机陷阱」章节对照：官方 try/except+reconnect 模式可并入
+        生产路径的断线恢复段
+      - parametric_static_mixer_1.py = 官方参数化研究口径（本 skill 暂无参数化章，
+        DOE 需求出现时按此扩展）
+      - cheat_sheet.qmd = 官方 API 速查；升级 PyFluent 版本时对照更新 SKILL.md 的
+        launch/set_state 口径（本 skill 现行 v0.29 口径）
+    note: 调研结论——VOF/多相/UDF 的高星第三方 skill 不存在（本 skill 的
+      VOF/H-B/UDF 章节保持自研原创）；官方文档站
+      fluent.docs.pyansys.com 的 cheat_sheet.pdf 与本仓 .qmd 同源

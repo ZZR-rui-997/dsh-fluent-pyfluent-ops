@@ -4,6 +4,7 @@ description: "用 PyFluent 驱动 ANSYS Fluent 跑 CFD 算例的实操规程（W
 license: MIT
 metadata:
   author: ZZR-rui-997
+  version: 1.1.0
   tags: [fluent, pyfluent, cfd, vof, ansys, udf, long-run, windows]
 ---
 
@@ -11,6 +12,9 @@ metadata:
 
 > 这份文档记录的是**踩过的坑**与**判据的来历**，不是 API 手册。
 > 结论都带着"为什么会错"，因为只知道正确写法、不知道失败模式的人，换个算例照样会踩。
+>
+> 版本 **1.1.0**（2026-12-02）：并入官方 PyFluent 资产吸收（`absorbed/`，见「官方资产吸收」一节）；
+> 正文判据与示例未改。
 
 ## 两条阅读约定
 
@@ -258,6 +262,23 @@ $py = "<py>"
 **什么时候该往这里加脚本**：同一段代码你写了第二遍，就把它收进来。判断标准不是"这代码好不好"，
 而是"下个窗口是不是还得重新拼一次"。
 
+## 官方资产吸收（`absorbed/`，MIT 原文，一个字节不改）
+
+`absorbed/` 下是从 **`ansys/pyfluent`**（GitHub，MIT）取回的一份**原文快照**：
+不是转述、不是改写，是能直接打开运行的官方实现。每条吸收的来源仓库、许可证、
+文件清单与用途登记在 [absorbed-registry.yaml](absorbed-registry.yaml)——**以后每吸收一次必须追加一行**，
+否则不算完成。改本 skill 自己的判据时，别去动 `absorbed/`（连 LICENSE 都保持原样）。
+
+| 资产 | 位置 | 什么时候用 |
+|---|---|---|
+| 官方 cheat sheet（`.qmd` 源） | `absorbed/pyfluent-official/doc/source/cheatsheet/cheat_sheet.qmd` | 升级 PyFluent 版本时对照 launch / 状态设置 / TUI 速查口径，核对本 skill 的 API 说法有没有过时 |
+| resilient mode 三例 | `absorbed/pyfluent-official/examples/00-fluent/`：`demo_resilient_mode.py` / `mixing_elbow_resilient.py` / `modeling_solidification_workflow_resilient.py` | 生产路径要加**断线恢复 / 容错重连**时，先看官方的 try/except + reconnect 标准用法，别自己发明重试语义 |
+| 参数化算例 | 同上目录的 `parametric_static_mixer_1.py` | 出现 DOE / 参数扫描需求时的官方组织方式（本 skill 目前没有参数化专章，别硬套生产入口） |
+| `field_data` 官方实现 | `absorbed/pyfluent-official/src/ansys/fluent/core/`（`_grpc_services/field_data*.py`、`fields/field_data/__init__.py`、`_grpc_services/batch_ops_service_v0.py`） | 后处理口径对表：官方怎么从 field data 提场、怎么走 gRPC 服务 |
+
+**边界**：这份快照是"参考实现"，不是本 skill 的判据。它和本机实测冲突时，以**本机实测**为准，
+再按「维护本 skill 时」的流程改正——别拿官方示例当"这个算例一定跑得通"的证据。
+
 ## 相关文件
 
 | 文件 | 内容 |
@@ -272,6 +293,8 @@ $py = "<py>"
 | [references/audits.md](references/audits.md) | 能抓错的判据、待建的审计、理论-实测对照原则 |
 | [references/mcp-tools.md](references/mcp-tools.md) | ansys-fluent MCP 的工具分组、只读纪律、launch 模式与实测缺陷 D1–D10 |
 | [references/gui-fluent-ops.md](references/gui-fluent-ops.md) | **GUI 直接操作 Fluent**：UAC 提权注入链路（UIPI）、DPI 与坐标表、对话框三坑（autocomplete / CFF 强制 `.h5` / TUI console 拒绝注入）、只做演示不点 Calculate |
+| [absorbed-registry.yaml](absorbed-registry.yaml) | **能力吸收登记表**：每条吸收的来源仓库 / 许可证 / 文件清单 / 用途（新吸收必须追加一行） |
+| `absorbed/pyfluent-official/` | 官方 PyFluent 原文快照（MIT，含 LICENSE）：cheat sheet、resilient mode 三例、参数化算例、`field_data` 实现；用法见「官方资产吸收」一节 |
 
 ## 一句话自检
 

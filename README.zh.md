@@ -65,4 +65,4 @@ Copy-Item -Recurse .\skills\fluent-pyfluent-ops "$env:USERPROFILE\.dsh\skills\fl
 
 ## 许可
 
-MIT，见 [LICENSE](LICENSE)。技能正文是中文（为中文用户写的）；脚本与注释是中英混排。
+MIT，见 [LICENSE](LICENSE)。随包附带的第三方材料及其许可证见 [THIRD_PARTY.md](THIRD_PARTY.md)。技能正文是中文（为中文用户写的）；脚本与注释是中英混排。

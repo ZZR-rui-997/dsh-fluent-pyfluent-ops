@@ -159,6 +159,9 @@ proc = subprocess.Popen(["cmd", "/c", bat], cwd=<work-dir>)
 - 要中间帧：把 N 切成 nseg 段，每段跑完 `write_data`——**`-hidden` 下 autosave 恒不生效**
   （铁律 3），分段存帧是唯一办法。生产入口用 `--steps-per-chunk` 这类开关实现，
   排产与四段步耗时的估法见 [run-sha-production.md](references/run-sha-production.md)。
+  **生产跑一律带 `--keep-dats 0` 存全程帧**（2026-11-30 拍板的硬纪律，只存不算——
+  动画/云图需要时再用渲染脚本出 x-z/y-z 两剖面 GIF；默认 4 会删光历史帧，
+  已有两批共五个算例因此只剩尾段 1-2 帧，间隔两周二次复发）。
 - **分段跑要在每块开始前按剩余时间夹紧步数**：
   `steps = min(steps_per_chunk, round(remaining_time / cur_dt))`。
   无条件跑满一块、只在块尾查目标，会让短目标严重超跑（示例：0.02 s 目标跑到 0.25 s）。

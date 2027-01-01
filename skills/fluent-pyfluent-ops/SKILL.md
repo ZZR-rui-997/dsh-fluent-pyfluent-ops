@@ -37,7 +37,14 @@ metadata:
 |---|---|---|
 | 搭新算例、试参数、单次跑到几秒 | **原型脚本** | `vof_R3.py` / `setup_water.py` |
 | 生产长跑、续算、批量矩阵、无人值守 | **生产入口 + 计划任务** | `vof/run_sha.py` + `_c2_supervisor.ps1`（schtasks） |
-| 查在跑的算例设置、查枚举合法值、API 试探 | **MCP 交互探针** | `ansys-fluent-mcp`。**什么时候读** [mcp-tools.md](references/mcp-tools.md)：要连 MCP、`connect` 报错、或想知道 25 个工具里哪些是只读的 |
+| 查在跑的算例设置、查枚举合法值、API 试探 | **MCP 交互探针** | 已接入 DSH 的 `fluent` MCP（工具前缀 `mcp__fluent__*`，on-demand 加载）。**什么时候读** [mcp-tools.md](references/mcp-tools.md)：要连 MCP、`connect` 报错、或想知道 25 个工具里哪些是只读的 |
+
+**MCP 自动触发（不用用户开口，2027-01-01 接入后生效）**：遇到「查当前设置/查某参数允许值/
+找 API 路径/验一小段设置代码」这类交互式小问题，直接按 [mcp-tools.md](references/mcp-tools.md)
+调 `mcp__fluent__load_tools` 加载对应工具再查，**不用等用户说「用 MCP」，也不用再临时写
+stdio 客户端脚本**。长跑编排、批量矩阵、读 `.dat.h5` 后处理仍走 Python 脚本链。
+长算例运行期 MCP 只用只读工具，禁止 `run_code` 写操作；attach 生产会话后必须先查特征值
+核对算例身份。
 
 **三条路径不许交叉施工**：原型脚本改的是 case 结构，生产入口只改 dt / 入口压力 /
 运行时长；长算例运行期 MCP 只用只读工具，禁止 `run_code` 写操作。
@@ -107,76 +114,7 @@ metadata:
 
 ## 标准流程
 
-### 1. 启动与连接
-
-```python
-# fluent.exe 的 manifest 要求提权，直接 CreateProcess 报 WinError 740
-# → 写 bat，用 cmd /c 启动；-hidden + -py + sifile 是无界面握手的唯一可靠组合
-bat = ...  # fluent.exe 3ddp -t12 -hidden -py -sifile=<sifile> -nm
-proc = subprocess.Popen(["cmd", "/c", bat], cwd=WORK)
-# 轮询 sifile，出现两段文本即就绪：<ip:port> <password>
-```
-
-- **连接参数随 PyFluent 版本变**：0.43.0 起对**本机**地址传
-  `allow_remote_host=True, insecure_mode=True` 会直接抛
-  `Insecure gRPC mode is not allowed when connecting to localhost`
-  （它把内网 IP 也判成本机）。0.43 在 Windows 本地走 `wnua` 传输，
-  **正确做法是先走默认本地连接，失败再退回旧写法**。
-- 连接地址是内网 IP（如 10.162.29.2）+ 动态端口，不是 localhost。
-- 代理必须绕开，否则 gRPC 会把本地连接送代理：
-  `os.environ["no_proxy"] = "localhost,127.0.0.1,::1,<fluent_ip>"`，
-  并 pop 掉 `http_proxy/https_proxy/HTTP_PROXY/HTTPS_PROXY`。
-- `s.exit()` **不会结束 Fluent 进程**，只是断开；同一服务可复用来跑多个 case。
-  `s.exit()` 还可能**长时间不返回**——生产脚本里要放守护线程 `join(45)`，
-  超时放弃，别让收尾卡住整个 EXIT 0。
-- Fluent 退出会在工作目录留下 `cleanup-fluent-win-<pid>.bat`，可批量清。
-
-### 2. 搭 case 的顺序
-
-```
-读网格 → 时间/湍流/多相模型 → 材料 → 相 → 相间作用 → 操作条件
-→ 边界条件（先类型后数值）→ 求解方法/松弛 → 报告定义
-→ 初始化 → patch → autosave(soft) → operating density(若开重力)
-→ 写 case/data
-```
-
-`operating density` **必须放在最后**：模型没搭完整时 `value` 报 not active。
-
-**生产入口的顺序另有一套**（与搭 case 不同，别混）：读 case → 装载 libudf →
-挂黏度 UDF → **读 dat** → 设 dt → 挂 `age_tick` 钩子 → 预检 → 分段跑。三条硬约束：
-
-- **不读 dat 直接跑会 SIGSEGV**（未初始化场）；
-- **dt 会被 dat 里的值覆盖，所以必须在 `read_data` 之后再设 dt**；
-- **跨 case 读 dat 会带入旧网格/旧 UDS 场**，是最难发现的污染源——读 dat 后必须核对
-  `settings/Case File` 与当前 case 名一致，不一致就中止。
-
-### 3. 计算
-
-- 一次跑完：`dual_time_iterate(time_step_count=N, max_iter_per_step=M)`。
-- 要中间帧：把 N 切成 nseg 段，每段跑完 `write_data`——**`-hidden` 下 autosave 恒不生效**
-  （铁律 3），分段存帧是唯一办法。现成做法是 `run_sha.py --steps-per-chunk`。
-  **生产跑一律带 `--keep-dats 0` 存全程帧**（2026-11-30 用户拍板，只存不算——
-  动画/云图需要时再用 `_anim_xz_yz.py` 渲 x-z/y-z 两剖面 GIF；默认 4 会删光历史帧，
-  G7M2 与 F01 系列都因此只剩尾段 1-2 帧，全程序列没了）。
-  **什么时候读** [run-sha-production.md](references/run-sha-production.md) §6：要在生产入口上
-  改 `--steps-per-chunk` / `--dt-schedule` / `--keep-dats`、或要估算这例要跑多久时
-  （那里有实测的四段步耗时表与排产公式）。
-  **什么时候读** [env-traps-windows.md](references/env-traps-windows.md)：症状是"进程在、
-  transcript 不再写"、"杀了还在"、"日志重名报错"、"第二个 Fluent 起不来"——即怀疑环境时。
-- **分段跑要在每块开始前按剩余时间夹紧步数**：
-  `steps = min(steps_per_chunk, round(remaining_time / cur_dt))`。
-  无条件跑满一块、只在块尾查目标，会让短目标严重超跑（0.02 s 目标跑到 0.25 s）。
-- 判收敛看四件事，不要只看残差：Courant 稳态、连续性残差、reversed flow 递减、
-  出口次相体积分数（穿出前恒 0）。
-
-### 4. 读结果
-
-**什么时候读** [result-hdf5.md](references/result-hdf5.md)：要把 `.dat.h5` 里的场取出来时——
-它给 HDF5 索引与相的对应关系（`phase-1` 是 mixture，与界面编号差一位，最容易搞错）、
-`flow-time` 的存法、场变量路径，以及读数据的判活自检。
-**什么时候读** [postproc-metrics.md](references/postproc-metrics.md)：要报"跑出去多远"时——
-停距三个指标的定义与互换、停住判据（连续 ≥3 帧亚格前锋变化 < 0.1 mm/帧）、
-跨网格比较的取材规矩与措辞红线。**先读它再写数字，别自己发明口径。**
+启动连接 → 搭 case 顺序 → 生产计算 → 读结果四步的完整命令、bat 模板与存帧细节已原样移至 `references/standard-workflow-detail.md`（启动/连接陷阱另见 `references/api-traps.md` §1，生产长跑见 `references/run-sha-production.md`）。四步骨架：①按指定解释器与 sifile 起会话 ②按状态机顺序设模型/材料/边界与 UDF ③dt 判定与守卫链核验后跑算并监控 marker ④读 `.dat.h5` 按统一口径后处理。
 
 ## 开跑前的守卫链（每例必核，缺一类不认）
 
@@ -208,42 +146,12 @@ proc = subprocess.Popen(["cmd", "/c", bat], cwd=WORK)
 
 ## 坑速查表
 
-| 现象 | 原因 | 做法 |
-|---|---|---|
-| `WinError 740` | fluent.exe 要提权 | 写 bat + `cmd /c` |
-| sifile 一直不出现 | 少了 `-hidden` | 必须 `-hidden -py -sifile=` |
-| `Insecure gRPC mode ... localhost` | PyFluent ≥0.43 对本机地址拒绝该参数组合 | 先走默认本地连接，失败再退回 |
-| 连不上 / 超时但进程正常 | gRPC 走了 http_proxy | 设 `no_proxy` + pop proxy 变量 |
-| `the object is not active`（auto-save） | `-hidden` 下 autosave 恒 inactive | 改分段存帧；resume 里用 soft 不用 step |
-| `operating_density` 全字段 inactive | 重力未开 | 先开 gravity，再设 |
-| `operating_density.value` inactive | 模型未搭完整 | 挪到 build 末尾 |
-| `operating_density` 落盘仍 1.225 | 默认 `minimum-phase-averaged` | `method='user-input'` 再写 value |
-| `od.enable` 永远 inactive | user-input 模式下该字段不适用 | 不设，只设 method+value |
-| 改完 BC 值全变 0 | `set_zone_type` 重置 | 类型改动放最前 |
-| 入口 UDS 设了但值仍是 0 | `uds["User Scalar 0"].value = X` 抛 AttributeError 被吞掉 | 整体赋值 `uds["User Scalar 0"] = {"option":"value","value":X}` |
-| `put_num` 报"写不进常数" | 目标是 Real 不是 Group | `setattr(obj, "value", x)` |
-| 编译"成功"但黏度没变 | .c 不在 `<libudf>\src\`，编出空 dll | dll mtime + src hash + 回读挂载名三连 |
-| 只读 dat 就跑 → SIGSEGV | 未初始化场 | 先 `read_data` 再跑 |
-| 设的 dt 被改回去 | dat 里的 dt 覆盖了 | `read_data` **之后**再设 dt |
-| Courant 200 步才 0.08 就以为安全 | 启动瞬态未结束 | 跑到 500 步看是否趋稳 |
-| 单步耗时比预估长 50% 以上 | 起步段最贵（0.5 mm 实测 5.7–9.2 s/步），随流场趋稳+dt 放大降到 1.1–1.3；拿全程平均当稳态会低估 2.8–3.7 倍 | 按四段估（Q1/Q2/Q3/Q4），别只写起步+末段两段——中段 Q2 3.7/6.8、Q3 1.6/2.7 s/步，省掉这两段照样低估（见 api-traps §3.4） |
-| 跑着跑着 `Stream removed ... 10054` | 内存提交量耗尽（僵尸进程吃 commit） | 清僵尸后用 `--resume` 续，别重启整例 |
-| 第二个 Fluent 起不来 | 启动器写固定路径 bat | 严格串行；诊断脚本也不许并行 |
-| 进程杀不掉（Access denied） | 提权进程，`Stop-Process`/`taskkill` 无效 | 只有 WMI `Invoke-CimMethod ... Terminate` 有效 |
-| 任务管理器看着在跑、实际不动 | DSH job 树被收走，Fluent 变孤儿 | 判别三步 + 改 schtasks 托管。**什么时候读**：[env-traps-windows.md](references/env-traps-windows.md) 的 E12 一节——症状是"进程在、transcript 不再写、CPU 采样≈0" |
-| 后处理图与 Fluent 坐标差 125 mm | 图用入口为 0，Fluent 原点在中心 | 记换算或加 `--origin corner` |
-| 打开 Fluent 看到的是平面不是薄条 | 默认相机沿 −z 看 | 旋转视图；不是几何错 |
-| 理论估算与实测差几倍 | 假设不成立（流管忽略横向绕流等） | 标"理论下限"，绝对值以实测为准 |
-| 想开自适应时间步，`cfl_based_adaptive_time_stepping` 全 inactive | 多相 VOF 下该开关挂在别处 | `transient_controls.type = "Adaptive"` 后再用；Courant 数读 `mp_specific_time_stepping.global_courant_number`（solver 级，不是 parameters） |
-| 续算传 `--case _base_v8.cas.h5` 报 dat 来源不匹配 / 拒读 | dat 与 case 骨架对不上（网格/UDF 挂载变了） | 续算一律用**本算例自己产出的** `.cas.h5 + .dat.h5` 成对帧；外来 dat 需 `--allow-foreign-data` 显式放行，且先核对网格不变 |
-| PyFluent 连不上、要在 Fluent 界面上确认/演示操作 | Fluent 主进程提权（High integrity）运行，Medium 完整性进程的 UI 注入被 **UIPI 静默丢弃**——不报错、不生效、截图都没变化 | 走 UAC 提权 PowerShell 物理点击 + 截图比对 sha256；只做只读/演示，**不点 Calculate**（[gui-fluent-ops.md](references/gui-fluent-ops.md)） |
-| 续算后前锋曲线断头/行数对不上帧数 | `--resume` 段**不写 traj.txt**（12 月 F01 实测） | 汇总一律从 `prod\<tag>\*.dat.h5` 重算前锋，traj.txt 只当冷启动心跳（run-sha-production.md §10） |
-| 续算被"phi_max 物理上不可能"误杀 rc=1 | φ 上界写成 max(t0,age) 是错的；物理上限 = **t0+age**（t=0 注入的浆到 t0 已累积 age+t0） | 以源码 `run_sha.py:184` `(t0+age+t_pf)*1.05` 为准（run-sha-production.md §5.3③） |
-| 换流变参数版跑出来的浆液黏度没变/结果作废 | 盘上多 lib 并存（libudf6/8/9），`--lib` 选错名 = 旧黏度跑全程；src 双份只改一份也静默编进旧逻辑 | `_check_lib_fresh` 不许绕过；两份 .c hash + dll mtime 是硬门（udf-age-transport.md §4） |
-| stdio 起 MCP 后 connect(launch) 报 `KeyError: 'AWP_ROOT251'` | MCP 子进程 env 被白名单净化，ANSYS 环境变量被剥 | `StdioServerParameters(..., env={**os.environ})` 全量透传（mcp-tools.md D8） |
-
-上表里每条现象的完整证据（现象→根因→正确写法→证据四段）、以及本表没列的长尾陷阱见
-[references/api-traps.md](references/api-traps.md)——**它三百多行，按 §1–§7 的选择器只读你卡住的那节**。
+**完整坑表（30 行逐条症状→根因→解法）已原样移至 `references/pit-quick-table.md`，遇到具体报错先查该表（并与 `references/api-traps.md`、`references/env-traps-windows.md` 对照）**。高频五条速记：
+- WinError 740 / Stream removed / Insecure gRPC mode / object is not active → 先查启动与 sifile 参数，不盲目重连；
+- 新算例一律 `-hidden -py -sifile=<path>`，不用交互式启动脚本；
+- `set_zone_type` 会重置边界条件，必须先改 zone 类型再写值；
+- 本机代理/环境变量干扰：检查 `no_proxy` 与 PyFluent 0.43 参数写法；
+- 长跑守护与生产入口走 `run_sha.py` + schtasks，不拿原型脚本替代。
 
 ## 现成脚本（`scripts/`，别重写）
 
@@ -270,6 +178,8 @@ $py = "<带 h5py 的 venv 解释器路径>"
 而是"下个窗口是不是还得重新拼一次"。目前散在 `D:\Ansys\liexi\vof\` 还有几个候选
 （`_pp_b.py` 0.5 mm 版、`_c2_supervisor.ps1` 守护、`_mk_gseries.py` 建 base），
 等它们被复用第二遍再收。
+
+- **契约自检**（搭新算例前）：`python -B scripts/validate_case_contract.py <契约.json>` —— 离线校验算例必填字段、正数与非 NaN 检查，不启动 Fluent（吸收自 cavoiie/fluent-cfd-skill，MIT）
 
 ## 相关文件
 
@@ -299,23 +209,4 @@ $py = "<带 h5py 的 venv 解释器路径>"
 
 ## 维护本 skill 时
 
-**本 skill 的每条铁律、每个数字都可能是错的**——它记的是"到 2026-11-24 为止我们验证过什么"，
-不是"永远正确"。发现 skill 与盘上事实打架时，**信盘上事实，改 skill**，流程：
-
-1. **谁发现的**：任何窗口、任何 agent 在干活时发现 skill 说法与实测不符，当场记下
-   （旧说法 / 实测值 / 证据文件:行），别在心里"先按错的继续"。
-2. **先核再改**：按 audits.md §七五步闸门自己复算一遍——**别把"审计说"或"我记得"
-   当成证据**（本项目 43 mm 这一个数就错过三轮：17 mm→√(6·Dt) 的 43→√(2·Dt) 的 43）。
-3. **改 skill 时同步三处**：正文数字、坑速查表、有同样数字的 references（grep 一遍旧值，
-   残留 0 才算改完）；台账里如果有同源错误，一并更正并写更正块。
-4. **改完在原位置留痕**：写清"2026-xx-xx 由什么改成什么、为什么"，
-   让后来的人知道这条判据的历史而只看得到现状。**别静默覆盖**。
-5. **反向也成立**：如果 skill 里的经验判据被新算例证明太松或太严（误杀好帧 / 放过坏帧），
-   按 §8.1 的规矩改——先改判据适用说明、写明盲区，再动阈值，且必须在真实数据上试过。
-
-- **触发测试集**在 `evals/evals.json`：20 条，10 条该触发 + 10 条难负例。改了 description
-  就重看一遍这些 query 还对不对；尤其别让 description 变成只有"是什么"没有"用户会怎么说"。
-- **往 `scripts/` 加脚本的判据**：同一段代码你写了第二遍。不是"这代码好不好"。
-- 改完任何一处，**别只跑 `git diff`**——按 §七闸门当场验一遍，并把结果写进
-  `scripts/README.md` 的验证记录表。
-
+修改本 skill 的同步、脱敏与测试纪律已原样移至 `references/skill-maintenance.md`；改动 SKILL.md 或 `references/` 前先读该文件（发布同步走 `skill_sync.py`，脱敏映射见 `skill_sync.config.json` 的 fluent `rename`）。

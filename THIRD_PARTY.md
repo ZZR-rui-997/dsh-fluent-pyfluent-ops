@@ -1,6 +1,6 @@
 # Third-party material
 
-This package is MIT (see [LICENSE](LICENSE)). It also redistributes a small
+This package is MIT (see [LICENSE](LICENSE)). It also redistributes one offline case-contract check script (fluent-cfd-skill, MIT) and a small
 snapshot of the official PyFluent repository inside the bundled skill, kept
 byte-for-byte as published upstream together with its license file. Nothing in
 this package relicenses those files.
@@ -8,6 +8,7 @@ this package relicenses those files.
 | Upstream | License | Location in package | What is included |
 | --- | --- | --- | --- |
 | [ansys/pyfluent](https://github.com/ansys/pyfluent) | MIT (Copyright (c) 2021-2026 Synopsys, Inc. and ANSYS, Inc.) | `skills/fluent-pyfluent-ops/absorbed/pyfluent-official/` | The cheat-sheet source, six official examples (`resilient mode`, settings API, parametric mixer, solidification workflow) and the `field_data` service sources, used as a reference for launch/TUI phrasing, reconnect handling and post-processing conventions. |
+| [cavoiie/fluent-cfd-skill](https://github.com/cavoiie/fluent-cfd-skill) | MIT (Copyright (c) 2026 cavoiie; license at `skills/fluent-pyfluent-ops/scripts/LICENSE-fluent-cfd-skill.txt`) | `skills/fluent-pyfluent-ops/scripts/validate_case_contract.py` | Offline case-contract validator; never launches Fluent |
 
 `skills/fluent-pyfluent-ops/absorbed-registry.yaml` records, per item, the
 upstream repository, license, the form in which it was taken and how it is

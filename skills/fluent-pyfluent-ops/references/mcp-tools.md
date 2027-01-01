@@ -2,8 +2,13 @@
 
 ## 它是什么
 
-`ansys-fluent-mcp 0.5.0`（Ansys 官方 pip 包，装在 `D:\ansys-mcp\`），
-配置在用户级 MCP 配置文件，启动命令：
+`ansys-fluent-mcp 0.5.0`（Ansys 官方 pip 包，装在 `D:\ansys-mcp\`）。
+**已接入 DSH 本机 profile `desktop`**（2027-01-01，行 `include:mcp-server-fluent`，
+在 `<DSH_HOME>\profiles\desktop\cordis.patch.yml`），配置要点：
+`serverName: fluent`、`startupTimeoutMs: 60000`、`toolCallTimeoutMs: 180000`、
+**`toolLoading: on-demand`**，并已在 profile `env` 写全 `AWP_ROOT251`、清空代理、
+设好 `no_proxy`（D8 的 env 透传坑在 profile 层已解决）。
+手动启动命令（调试或脱离 DSH 时用）：
 
 ```
 D:\ansys-mcp\.venv\Scripts\ansys-fluent-mcp.exe --transport stdio --log-level INFO
@@ -15,6 +20,58 @@ D:\ansys-mcp\.venv\Scripts\ansys-fluent-mcp.exe --transport stdio --log-level IN
 
 `--help` 只支持 `--transport/--host/--port/--backend/--log-level`，
 **没有 sifile 参数**，不能自动发现会话。
+
+## 在 DSH 里怎么调（首选方式：直接调 MCP 工具，别再临时写 stdio 客户端脚本）
+
+因为配了 `toolLoading: on-demand`：
+
+1. 25 个业务工具**不进默认工具列表**；系统提示里只有每个工具的一行简介 + 一个
+   **`mcp__fluent__load_tools`** 加载器工具。它在后台常驻的只是一个很轻的 Python stdio
+   桥进程，**不会自己启动 Fluent、不占 Fluent 许可证**。
+2. **要用时第一步永远是加载工具**：调
+   `mcp__fluent__load_tools({ tools: ["session_status", "get_state", ...] })`。
+   加载成功后，这些 `mcp__fluent__*` 工具才进入当前 agent 的工具列表。
+3. **不跨会话/跨 agent 继承**：新开会话、resume、spawn 的 subagent 都要各自调一次
+   `mcp__fluent__load_tools`；同一轮对话内已加载过的不用再重复加载。
+4. 确认 `mcp__fluent__session_status` 或工具列表里已有 `mcp__fluent__*` 再动手；
+   如果工具不存在（例如连接器行被停用），再去检查连接器 UI 开关或
+   `cordis.patch.yml` 里 `mcp-server-fluent` 行的 `disabled`。
+5. 只有在 DSH 之外跑批量脚本、或要写纯 Python 自动化时，才自己写 `StdioServerParameters`
+   脚本去拉起 MCP（那时仍要注意 D8：env 必须显式全量透传，profile 的 env 不会自动进你自己的脚本）。
+
+### 自动选路判据（加载本 skill 后自己判断，不用等用户开口）
+
+**主动想到用 MCP 的情形**（先 `load_tools`，只读优先）：
+
+- **查设置/查状态**：用户问「现在重力/操作压力/UDF 挂没挂、dt、湍流模型设的啥」——
+  `get_state`（**永远显式给 paths**）/ `summarize_setup` / `solver_status`。
+  不必为一次只读查询写一整个临时 PyFluent 脚本。
+- **查 API 路径 / 合法枚举值 / 字段是否 active**：搭新模型（如 Fluent↔Mechanical 耦合新场、
+  换湍流模型、改多孔介质）不知道参数叫什么、允许哪几个值时，用
+  `find_api`（离线目录就能搜，不需要连着 Fluent）→ `probe_path` → `get_allowed_values` /
+  `get_allowed_values` / `describe_path`。
+- **比对两个 case 文件差异**：`compare_files`（它自己开两个临时 headless 会话对比；用前确认当前没有别的 Fluent 在干重活）。
+- **快速验证一段设置代码是否合法**：`validate_code` 先空跑，再 `run_code`。
+
+**不要自动用 MCP 的情形**（走原脚本路径）：
+
+- 生产长跑、批量矩阵、断点续算、分段存帧、UDF 编译全流程 → `run_sha.py` + schtasks。
+- 读 `.dat.h5` 做云图/剖面/定量后处理 → 直接用 `<SIM_PY_ENV>\.venv\Scripts\python.exe`
+  + h5py 写 Python 读数（MCP 不擅长提大数组，且 `-hidden` 下 `screenshot` 不可用）。
+- 判「长跑算例停没停/是不是空转」→ 先看 `_tr.txt` 心跳、`_trial_master.log`、进程 dCPU，
+  不要为了看一眼而 attach 生产会话去算。
+
+### 安全红线
+
+- **不许乱 attach**：MCP 的 `connect` 可以 launch（不给 ip/port 时自己新拉一台 Fluent）或
+  attach（给 ip/port/password）。要 attach 正在跑的算例，先用
+  `python D:/Ansys/liexi/vof/fluent_session.py --json` 拿存活会话，连上后**立刻用
+  `get_state` 查操作压力/重力等特征值核对是不是目标算例**（缺陷 D2：endpoint 恒为 null，
+  不核对算例名与特征值就不知道连到了哪台）。
+- **正在跑的算例只用只读工具**：运行中的算例禁止 `run_code` 写操作、禁止 `connect` 后改参数。
+  改参数只在：① 它自己 launch 出来的独立测试会话；或 ② 明确授权的临时副本 case 上。
+- **launch 前过铁律 7**：确认当前没有别的 Fluent 正在跑重活，且 case 输出路径用新文件名
+  （铁律 1），绝不覆盖既有正式 `.cas.h5` / `.dat.h5`。
 
 ## 工具分组（25 个）
 
